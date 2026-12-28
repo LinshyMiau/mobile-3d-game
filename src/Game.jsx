@@ -3,8 +3,10 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Stars } from '@react-three/drei'
 
 export const LIMIT = 4 // half-width of the play area
-const COUNT = 24
-const GAP = 7
+export const Y_MIN = -1.5
+export const Y_MAX = 3
+const COUNT = 36
+const GAP = 4
 const SHOTS = 12
 const MAX_SPEED = 14
 const MAX_ACCEL = 90
@@ -15,15 +17,24 @@ const TYPES = {
   mine: { hp: Infinity, points: 0 },
 }
 const randomX = () => (Math.random() * 2 - 1) * LIMIT
+const randomY = () => Y_MIN + Math.random() * (Y_MAX - Y_MIN)
 
-function spawn(enemy, aimX) {
+function spawn(enemy, aim) {
   const r = Math.random()
   const type = r < 0.3 ? 'crystal' : r < 0.6 ? 'rock' : r < 0.8 ? 'drone' : 'mine'
-  const x = aimX !== undefined && Math.random() < 0.33 ? aimX : randomX()
+  const aimed = aim && Math.random() < 0.4
+  const x = aimed ? aim.x : randomX()
   enemy.userData = { type, hp: TYPES[type].hp, x, phase: Math.random() * 6 }
   enemy.position.x = x
+  enemy.position.y = aimed ? aim.y : randomY()
   enemy.rotation.set(0, 0, 0)
   enemy.children.forEach(child => (child.visible = child.name === type))
+}
+
+// speed and acceleration limited easing along one axis
+function steer(velocity, gap, dt) {
+  const wanted = Math.sign(gap) * Math.min(MAX_SPEED, Math.sqrt(2 * MAX_ACCEL * Math.abs(gap)), Math.abs(gap) * 12)
+  return velocity + Math.max(-MAX_ACCEL * dt, Math.min(MAX_ACCEL * dt, wanted - velocity))
 }
 
 const Metal = ({ color, glow = 0.15 }) => (
@@ -70,33 +81,36 @@ function Enemy() {
 export default function Game({ running, target, scoreEl, firing, onHit, onCrash }) {
   const ship = useRef()
   const flames = useRef()
+  const sight = useRef()
   const streaks = useRef()
   const enemies = useRef([])
   const shots = useRef([])
   const booms = useRef([])
-  const state = useRef({ distance: 0, bonus: 0, velocity: 0, cooldown: 0, lives: 3, safe: 0, boom: 0, time: 0 })
+  const state = useRef({ distance: 0, bonus: 0, vx: 0, vy: 0, cooldown: 0, lives: 3, safe: 0, boom: 0, time: 0 })
   const camera = useThree(s => s.camera)
   const size = useThree(s => s.size)
 
   useEffect(() => {
     camera.fov = size.width < size.height ? 82 : 62
+    camera.position.set(0, 3.2, 6.5)
     camera.lookAt(0, 0.5, -6)
     camera.updateProjectionMatrix()
   }, [camera, size])
 
   useLayoutEffect(() => {
+    camera.position.set(0, 3.2, 6.5)
     enemies.current.forEach((enemy, i) => {
       spawn(enemy)
       enemy.position.z = -35 - i * GAP
     })
-  }, [])
+  }, [camera])
 
   // speed lines, drawn twice 80 units apart so they loop seamlessly
   const lines = useMemo(() => {
     const points = []
     for (let i = 0; i < 90; i++) {
       const x = (Math.random() - 0.5) * 36
-      const y = Math.random() * 14 - 6
+      const y = Math.random() * 18 - 8
       const z = -Math.random() * 80
       points.push(x, y, z, x, y, z + 1.5)
     }
@@ -120,12 +134,16 @@ export default function Game({ running, target, scoreEl, firing, onHit, onCrash 
     s.safe -= dt
 
     const p = ship.current
-    const dx = target.current - p.position.x
-    const wanted = Math.sign(dx) * Math.min(MAX_SPEED, Math.sqrt(2 * MAX_ACCEL * Math.abs(dx)), Math.abs(dx) * 12)
-    s.velocity += Math.max(-MAX_ACCEL * dt, Math.min(MAX_ACCEL * dt, wanted - s.velocity))
-    p.position.x += s.velocity * dt
-    p.rotation.z = -s.velocity * 0.04
+    s.vx = steer(s.vx, target.current.x - p.position.x, dt)
+    s.vy = steer(s.vy, target.current.y - p.position.y, dt)
+    p.position.x += s.vx * dt
+    p.position.y += s.vy * dt
+    p.rotation.z = -s.vx * 0.04
+    p.rotation.x = s.vy * 0.03
     p.visible = s.safe <= 0 || Math.floor(s.safe * 12) % 2 === 0
+    camera.position.x = p.position.x * 0.35
+    camera.position.y = 3.2 + p.position.y * 0.5
+    sight.current.position.set(p.position.x, p.position.y, -14)
     flames.current.scale.z = 1 + Math.random() * 0.8
     streaks.current.position.z = (s.distance * 1.5) % 80
 
@@ -139,7 +157,7 @@ export default function Game({ running, target, scoreEl, firing, onHit, onCrash 
     if (firing.current && s.cooldown <= 0) {
       const free = shots.current.find(shot => !shot.visible)
       if (free) {
-        free.position.set(p.position.x, 0.1, -1)
+        free.position.set(p.position.x, p.position.y, -1)
         free.visible = true
         s.cooldown = 0.22
       }
@@ -150,12 +168,13 @@ export default function Game({ running, target, scoreEl, firing, onHit, onCrash 
       const z = shot.position.z
       const hit = enemies.current.find(e =>
         Math.abs(e.position.x - shot.position.x) < 0.95 &&
+        Math.abs(e.position.y - shot.position.y) < 0.95 &&
         z - e.position.z > -0.85 && z - travel - (e.position.z + step) < 0.85)
       shot.position.z = z - travel
       if (hit) {
         const data = hit.userData
         data.hp -= 1
-        hit.scale.setScalar(1.35) // flinch
+        hit.scale.setScalar(1.35)
         if (data.hp <= 0) {
           s.bonus += TYPES[data.type].points
           explode(hit.position)
@@ -178,7 +197,8 @@ export default function Game({ running, target, scoreEl, firing, onHit, onCrash 
         enemy.rotation.x += dt * 0.8
         enemy.rotation.y += dt
       }
-      if (s.safe <= 0 && before < 0.9 && enemy.position.z > -0.9 && Math.abs(enemy.position.x - p.position.x) < 1) {
+      const touching = Math.abs(enemy.position.x - p.position.x) < 1 && Math.abs(enemy.position.y - p.position.y) < 0.85
+      if (s.safe <= 0 && before < 0.9 && enemy.position.z > -0.9 && touching) {
         explode(p.position)
         enemy.position.z -= COUNT * GAP
         spawn(enemy)
@@ -191,7 +211,7 @@ export default function Game({ running, target, scoreEl, firing, onHit, onCrash 
         }
       } else if (enemy.position.z > 8) {
         enemy.position.z -= COUNT * GAP
-        spawn(enemy, p.position.x)
+        spawn(enemy, p.position)
       }
     }
     if (scoreEl.current) scoreEl.current.textContent = Math.floor(s.distance) + s.bonus
@@ -227,6 +247,11 @@ export default function Game({ running, target, scoreEl, firing, onHit, onCrash 
           </lineSegments>
         ))}
       </group>
+
+      <mesh ref={sight}>
+        <ringGeometry args={[0.45, 0.55, 24]} />
+        <meshBasicMaterial color="#5ff7ff" transparent opacity={0.6} depthTest={false} />
+      </mesh>
 
       <group ref={ship}>
         <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1, 0.6]}>
