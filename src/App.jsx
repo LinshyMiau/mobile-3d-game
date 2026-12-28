@@ -13,11 +13,13 @@ export default function App() {
   const [dpr, setDpr] = useState(1.5)
   const scoreEl = useRef(null)
   const target = useRef(0)
-  const lastX = useRef(null)
+  const drag = useRef(null) // the one finger that steers
+  const firing = useRef(false)
 
   const start = () => {
     target.current = 0
-    lastX.current = null
+    drag.current = null
+    firing.current = false
     setRun(r => r + 1)
     setPhase('playing')
   }
@@ -30,32 +32,40 @@ export default function App() {
     }
   }
   const down = e => {
-    if (phase !== 'playing') return
-    lastX.current = e.clientX
+    if (phase !== 'playing' || drag.current) return
+    drag.current = { id: e.pointerId, x: e.clientX }
     e.currentTarget.setPointerCapture(e.pointerId)
   }
   const move = e => {
-    if (phase !== 'playing' || lastX.current === null) return
-    const dx = (e.clientX - lastX.current) / e.currentTarget.clientWidth
-    lastX.current = e.clientX
+    const d = drag.current
+    if (phase !== 'playing' || d?.id !== e.pointerId) return
+    const dx = (e.clientX - d.x) / e.currentTarget.clientWidth
+    d.x = e.clientX
     target.current = Math.max(-LIMIT, Math.min(LIMIT, target.current + dx * LIMIT * 3))
   }
-  const up = () => { lastX.current = null }
+  const up = e => { if (drag.current?.id === e.pointerId) drag.current = null }
+  const fire = on => e => {
+    e.stopPropagation()
+    firing.current = on
+  }
 
   return (
     <main onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
       <Canvas dpr={dpr} camera={{ position: [0, 3.2, 6.5], fov: 68 }} gl={{ antialias: true, powerPreference: 'high-performance' }}>
         <PerformanceMonitor onDecline={() => setDpr(1)} />
-        <Game key={run} running={phase === 'playing'} target={target} scoreEl={scoreEl} onCrash={end} />
+        <Game key={run} running={phase === 'playing'} target={target} scoreEl={scoreEl} firing={firing} onCrash={end} />
       </Canvas>
 
       {phase === 'playing' && <div className="score" ref={scoreEl}>0</div>}
+      {phase === 'playing' && (
+        <button className="fire" onPointerDown={fire(true)} onPointerUp={fire(false)} onPointerCancel={fire(false)} onPointerLeave={fire(false)} onContextMenu={e => e.preventDefault()}>Fire</button>
+      )}
 
       {phase !== 'playing' && (
         <section className="menu">
           <h1>{phase === 'start' ? 'Neon Dodge' : 'Crashed'}</h1>
           {phase === 'over' && <p className="final">{score}</p>}
-          <p>{phase === 'start' ? 'Drag left or right to steer around the blocks.' : `Best ${best}`}</p>
+          <p>{phase === 'start' ? 'Drag to steer. Hold Fire to shoot the rocks.' : `Best ${best}`}</p>
           <button onClick={start}>{phase === 'start' ? 'Start run' : 'Restart'}</button>
         </section>
       )}

@@ -23,3 +23,7 @@ button {
   color: #12062b; background: #22e6ff; border: 0; border-radius: 6px; box-shadow: 0 0 24px #22e6ff;
 }
 button:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+.fire {
+  position: absolute; right: 20px; bottom: calc(env(safe-area-inset-bottom) + 28px);
+  width: 88px; height: 88px; padding: 0; border-radius: 50%; background: #ff2bd6; box-shadow: 0 0 24px #ff2bd6;
+}

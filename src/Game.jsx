@@ -6,13 +6,17 @@ export const LIMIT = 4 // half-width of the track
 const COUNT = 24
 const GAP = 7
 const COLORS = ['#ff2bd6', '#ffd23f', '#9d5cff']
+const SHOTS = 12
+const MAX_SPEED = 14 // sideways
+const MAX_ACCEL = 90
 const randomX = () => (Math.random() * 2 - 1) * LIMIT
 
-export default function Game({ running, target, scoreEl, onCrash }) {
+export default function Game({ running, target, scoreEl, firing, onCrash }) {
   const ship = useRef()
   const grid = useRef()
   const blocks = useRef([])
-  const state = useRef({ distance: 0, dead: false })
+  const shots = useRef([])
+  const state = useRef({ distance: 0, bonus: 0, velocity: 0, cooldown: 0, dead: false })
   const camera = useThree(s => s.camera)
   const size = useThree(s => s.size)
 
@@ -38,8 +42,36 @@ export default function Game({ running, target, scoreEl, onCrash }) {
 
     const p = ship.current
     const dx = target.current - p.position.x
-    p.position.x += dx * Math.min(1, dt * 14)
-    p.rotation.z = -dx * 0.25
+    // ease toward the finger, never faster than the speed and acceleration caps
+    const wanted = Math.sign(dx) * Math.min(MAX_SPEED, Math.sqrt(2 * MAX_ACCEL * Math.abs(dx)), Math.abs(dx) * 12)
+    s.velocity += Math.max(-MAX_ACCEL * dt, Math.min(MAX_ACCEL * dt, wanted - s.velocity))
+    p.position.x += s.velocity * dt
+    p.rotation.z = -s.velocity * 0.035
+
+    s.cooldown -= dt
+    if (firing.current && s.cooldown <= 0) {
+      const free = shots.current.find(shot => !shot.visible)
+      if (free) {
+        free.position.set(p.position.x, 0.1, -1)
+        free.visible = true
+        s.cooldown = 0.22
+      }
+    }
+    const travel = 60 * dt
+    for (const shot of shots.current) {
+      if (!shot.visible) continue
+      const z = shot.position.z
+      const hit = blocks.current.find(b =>
+        Math.abs(b.position.x - shot.position.x) < 0.95 &&
+        z - b.position.z > -0.85 && z - travel - (b.position.z + step) < 0.85)
+      shot.position.z = z - travel
+      if (hit) {
+        hit.position.z -= COUNT * GAP
+        hit.position.x = randomX()
+        s.bonus += 10
+      }
+      if (hit || shot.position.z < -60) shot.visible = false
+    }
     grid.current.position.z = s.distance % 2
 
     for (const block of blocks.current) {
@@ -48,7 +80,7 @@ export default function Game({ running, target, scoreEl, onCrash }) {
       block.rotation.y += dt
       if (before < 0.9 && block.position.z > -0.9 && Math.abs(block.position.x - p.position.x) < 1) {
         s.dead = true
-        onCrash(Math.floor(s.distance))
+        onCrash(Math.floor(s.distance) + s.bonus)
         return
       }
       if (block.position.z > 8) {
@@ -57,7 +89,7 @@ export default function Game({ running, target, scoreEl, onCrash }) {
         block.position.x = Math.random() < 0.33 ? p.position.x : randomX()
       }
     }
-    if (scoreEl.current) scoreEl.current.textContent = Math.floor(s.distance)
+    if (scoreEl.current) scoreEl.current.textContent = Math.floor(s.distance) + s.bonus
   })
 
   return (
@@ -85,6 +117,13 @@ export default function Game({ running, target, scoreEl, onCrash }) {
           <Edges color="#aef8ff" />
         </mesh>
       </group>
+
+      {Array.from({ length: SHOTS }, (_, i) => (
+        <mesh key={i} ref={el => (shots.current[i] = el)} visible={false}>
+          <boxGeometry args={[0.14, 0.14, 1.2]} />
+          <meshBasicMaterial color="#aef8ff" />
+        </mesh>
+      ))}
 
       {layout.map((b, i) => (
         <mesh key={i} ref={el => (blocks.current[i] = el)} position={[b.x, 0.2, b.z]}>
