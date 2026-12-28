@@ -4,10 +4,12 @@ import { PerformanceMonitor } from '@react-three/drei'
 import Game, { LIMIT } from './Game.jsx'
 
 const readBest = () => { try { return Number(localStorage.getItem('best')) || 0 } catch { return 0 } }
+const hearts = { position: 'absolute', left: 16, top: 'calc(env(safe-area-inset-top) + 76px)', fontSize: 28, color: '#ff3d6e', pointerEvents: 'none' }
 
 export default function App() {
   const [phase, setPhase] = useState('start') // start | playing | over
   const [run, setRun] = useState(0)
+  const [lives, setLives] = useState(3)
   const [best, setBest] = useState(readBest)
   const [score, setScore] = useState(0)
   const [dpr, setDpr] = useState(1.5)
@@ -20,6 +22,7 @@ export default function App() {
     target.current = 0
     drag.current = null
     firing.current = false
+    setLives(3)
     setRun(r => r + 1)
     setPhase('playing')
   }
@@ -53,20 +56,23 @@ export default function App() {
     <main onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
       <Canvas dpr={dpr} camera={{ position: [0, 3.2, 6.5], fov: 68 }} gl={{ antialias: true, powerPreference: 'high-performance' }}>
         <PerformanceMonitor onDecline={() => setDpr(1)} />
-        <Game key={run} running={phase === 'playing'} target={target} scoreEl={scoreEl} firing={firing} onCrash={end} />
+        <Game key={run} running={phase === 'playing'} target={target} scoreEl={scoreEl} firing={firing} onHit={setLives} onCrash={end} />
       </Canvas>
 
-      {phase === 'playing' && <div className="score" ref={scoreEl}>0</div>}
       {phase === 'playing' && (
-        <button className="fire" onPointerDown={fire(true)} onPointerUp={fire(false)} onPointerCancel={fire(false)} onPointerLeave={fire(false)} onContextMenu={e => e.preventDefault()}>Fire</button>
+        <>
+          <div className="score" ref={scoreEl}>0</div>
+          <div style={hearts} aria-label={`${lives} lives`}>{'♥'.repeat(lives)}{'♡'.repeat(3 - lives)}</div>
+          <button className="fire" onPointerDown={fire(true)} onPointerUp={fire(false)} onPointerCancel={fire(false)} onPointerLeave={fire(false)} onContextMenu={e => e.preventDefault()}>Fire</button>
+        </>
       )}
 
       {phase !== 'playing' && (
         <section className="menu">
-          <h1>{phase === 'start' ? 'Neon Dodge' : 'Crashed'}</h1>
+          <h1>{phase === 'start' ? 'Void Raider' : 'Ship lost'}</h1>
           {phase === 'over' && <p className="final">{score}</p>}
-          <p>{phase === 'start' ? 'Drag to steer. Hold Fire to shoot the rocks.' : `Best ${best}`}</p>
-          <button onClick={start}>{phase === 'start' ? 'Start run' : 'Restart'}</button>
+          <p>{phase === 'start' ? 'Drag to steer, hold Fire to shoot. Red spiked mines can’t be destroyed.' : `Best ${best}`}</p>
+          <button onClick={start}>{phase === 'start' ? 'Launch' : 'Restart'}</button>
         </section>
       )}
     </main>
